@@ -23,3 +23,7 @@ Thumbs.db
 # Database
 *.db
 *.h2.db
+
+# Design & Specification
+timetable_dashboard_mockup_*.png
+*.docx
