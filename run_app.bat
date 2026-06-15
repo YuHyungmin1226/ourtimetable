@@ -71,6 +71,28 @@ if "%HAS_ERROR%"=="1" (
     exit /b 1
 )
 
+if not defined OURTIMETABLE_ADMIN_USERNAME (
+    set /p "OURTIMETABLE_ADMIN_USERNAME=Set admin username: "
+)
+if not defined OURTIMETABLE_ADMIN_PASSWORD (
+    set /p "OURTIMETABLE_ADMIN_PASSWORD=Set admin password (do not use admin1234): "
+)
+if not defined OURTIMETABLE_ADMIN_USERNAME (
+    echo [Error] Admin username is required.
+    pause
+    exit /b 1
+)
+if not defined OURTIMETABLE_ADMIN_PASSWORD (
+    echo [Error] Admin password is required.
+    pause
+    exit /b 1
+)
+if "%OURTIMETABLE_ADMIN_PASSWORD%"=="admin1234" (
+    echo [Error] The default password admin1234 is not allowed for service operation.
+    pause
+    exit /b 1
+)
+
 if not exist "%FRONTEND_DIR%\package.json" (
     echo [Error] frontend\package.json was not found.
     pause

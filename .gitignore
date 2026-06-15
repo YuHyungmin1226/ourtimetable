@@ -18,9 +18,12 @@ frontend/.env
 
 # OS
 .DS_Store
+._*
+**/._*
 Thumbs.db
 
 # Database
+data/
 *.db
 *.h2.db
 
