@@ -22,17 +22,22 @@ public class TimetableChange {
     private Timetable timetable;
 
     private LocalDate targetDate;
+    private Long slotId;
+    private Long relatedSlotId;
     private Integer grade;
     private Integer classNumber;
+    private Integer dayOfWeek;
     private Integer period;
 
     @Enumerated(EnumType.STRING)
     private ChangeType changeType; // SWAP, MOVE, MAKEUP, CANCEL
 
     private Long originalTeacherId;
+    private String originalTeacherName;
     private String originalSubjectName;
 
     private Long newTeacherId;
+    private String newTeacherName;
     private String newSubjectName;
 
     private String reason;
@@ -43,7 +48,7 @@ public class TimetableChange {
     private ChangeStatus status; // ACTIVE, CANCELLED
 
     public enum ChangeType {
-        SWAP, MOVE, MAKEUP, CANCEL, MODIFY
+        ADD, SWAP, MOVE, MAKEUP, CANCEL, MODIFY
     }
 
     public enum ChangeStatus {
