@@ -86,6 +86,12 @@ const App: React.FC = () => {
   const [currentSlot, setCurrentSlot] = useState<Partial<Slot>>({});
   const [swapMode, setSwapMode] = useState(false);
   const [selectedForSwap, setSelectedForSwap] = useState<Slot | null>(null);
+  const [adminAuthHeader, setAdminAuthHeader] = useState<string | null>(null);
+
+  const getAdminHeaders = (contentType?: string): HeadersInit => ({
+    ...(contentType ? { 'Content-Type': contentType } : {}),
+    ...(adminAuthHeader ? { Authorization: adminAuthHeader } : {}),
+  });
 
   const fetchTimetable = async () => {
     try {
@@ -107,9 +113,11 @@ const App: React.FC = () => {
     }
   };
 
-  const fetchHistory = async () => {
+  const fetchHistory = async (authorization = adminAuthHeader) => {
     try {
-      const response = await fetch(`/api/v1/timetables/1/history`);
+      const response = await fetch(`/api/v1/timetables/1/history`, {
+        headers: authorization ? { Authorization: authorization } : {},
+      });
       if (response.ok) setHistory(await response.json());
     } catch (error) {
       console.error(error);
@@ -150,18 +158,43 @@ const App: React.FC = () => {
 
   const currentPeriod = useMemo(() => getCurrentSchoolPeriod(), []);
 
-  const handleRoleChange = (newRole: string) => {
+  const handleRoleChange = async (newRole: string) => {
     const parsedRole = parseRole(newRole);
     if (!parsedRole) return;
 
     if (parsedRole === 'ADMIN') {
-      const password = window.prompt('ADMIN PASSWORD:');
-      if (password === 'admin1234') setRole('ADMIN');
-      else alert('INVALID PASSWORD');
+      const username = window.prompt('관리자 아이디:', 'admin');
+      if (!username) return;
+
+      const password = window.prompt('관리자 비밀번호:');
+      if (!password) return;
+
+      const authorization = `Basic ${window.btoa(`${username}:${password}`)}`;
+      const response = await fetch('/api/v1/auth/admin', {
+        headers: { Authorization: authorization },
+      });
+
+      if (response.ok) {
+        setAdminAuthHeader(authorization);
+        setRole('ADMIN');
+        await fetchHistory(authorization);
+      } else {
+        setAdminAuthHeader(null);
+        alert('관리자 인증에 실패했습니다.');
+      }
       return;
     }
 
+    setAdminAuthHeader(null);
     setRole(parsedRole);
+  };
+
+  const handleAdminLogout = () => {
+    setAdminAuthHeader(null);
+    setRole('STUDENT');
+    setSwapMode(false);
+    setSelectedForSwap(null);
+    setIsEditing(false);
   };
 
   const getSlot = (day: number, period: number) => slots.find((slot) => slot.dayOfWeek === day && slot.period === period);
@@ -181,7 +214,7 @@ const App: React.FC = () => {
   const saveSlot = async () => {
     await fetch('/api/v1/timetables/1/slots', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAdminHeaders('application/json'),
       body: JSON.stringify({ ...currentSlot, grade, classNumber: classNum }),
     });
     setIsEditing(false);
@@ -192,7 +225,7 @@ const App: React.FC = () => {
   const deleteSlot = async () => {
     await fetch('/api/v1/timetables/1/slots', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAdminHeaders('application/json'),
       body: JSON.stringify({ dayOfWeek: currentSlot.dayOfWeek, period: currentSlot.period, subjectName: '', teacherName: '', grade, classNumber: classNum }),
     });
     setIsEditing(false);
@@ -205,10 +238,26 @@ const App: React.FC = () => {
     if (file) {
       const formData = new FormData();
       formData.append('file', file);
-      fetch('/api/v1/timetables/1/excel/upload', { method: 'POST', body: formData })
+      fetch('/api/v1/timetables/1/excel/upload', { method: 'POST', headers: getAdminHeaders(), body: formData })
         .then((res) => { if (res.ok) return Promise.all([fetchTimetable(), fetchHistory()]); })
         .catch(console.error);
     }
+  };
+
+  const downloadExcel = async () => {
+    const response = await fetch('/api/v1/timetables/1/excel/download', { headers: getAdminHeaders() });
+    if (!response.ok) {
+      alert('엑셀 내보내기에 실패했습니다.');
+      return;
+    }
+
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'timetable.xlsx';
+    link.click();
+    URL.revokeObjectURL(url);
   };
 
   const handleCellClick = (day: number, period: number) => {
@@ -218,7 +267,7 @@ const App: React.FC = () => {
       if (!selectedForSwap) {
         if (slot) setSelectedForSwap(slot);
       } else if (slot && selectedForSwap.id !== slot.id) {
-        fetch(`/api/v1/timetables/1/swap?slotAId=${selectedForSwap.id}&slotBId=${slot.id}`, { method: 'POST' })
+        fetch(`/api/v1/timetables/1/swap?slotAId=${selectedForSwap.id}&slotBId=${slot.id}`, { method: 'POST', headers: getAdminHeaders() })
           .then(() => Promise.all([fetchTimetable(), fetchHistory()]))
           .then(() => { setSwapMode(false); setSelectedForSwap(null); })
           .catch(console.error);
@@ -313,9 +362,10 @@ const App: React.FC = () => {
             {role === 'ADMIN' && (
               <>
                 <label className="btn btn-white" style={{ cursor: 'pointer' }}>엑셀 가져오기<input type="file" hidden onChange={handleFileUpload} accept=".xlsx, .xls" /></label>
-                <button className="btn btn-white" onClick={() => window.open('/api/v1/timetables/1/excel/download')}>엑셀 내보내기</button>
+                <button className="btn btn-white" onClick={downloadExcel}>엑셀 내보내기</button>
                 <button className={`btn ${swapMode ? 'btn-primary' : 'btn-white'}`} onClick={() => { setSwapMode(!swapMode); setSelectedForSwap(null); }}>수업 교체</button>
                 <button className="btn btn-white" onClick={() => setShowHistory(true)}>변경 이력</button>
+                <button className="btn btn-white" onClick={handleAdminLogout}>관리자 로그아웃</button>
               </>
             )}
             <button className="btn btn-primary" onClick={() => window.print()}>인쇄/PDF</button>
