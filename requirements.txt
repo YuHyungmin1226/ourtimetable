@@ -1,16 +1,16 @@
-# System Requirements
-java-version==17
-node-version==18+
-npm-version==9+
-maven-version==3.9+
+# 시스템 요구사항
+java-version==17        # Java 17 필요
+node-version==18+       # Node.js 18 이상
+npm-version==9+         # npm 9 이상
+maven-version==3.9+     # Maven 3.9 이상
 
-# Backend Dependencies (Core)
+# Backend 의존성 (Spring Boot)
 spring-boot-starter-web==3.2.5
 spring-boot-starter-data-jpa==3.2.5
 h2-database==2.2+
 apache-poi==5.2.3
 
-# Frontend Dependencies (Core)
+# Frontend 의존성 (React)
 react==18.2.0
 vite==8.0.10
 typescript==5.2+
