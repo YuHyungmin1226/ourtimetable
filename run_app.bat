@@ -103,9 +103,9 @@ echo [Action] Starting backend server...
 start "OurTimetable Backend" /D "%PROJECT_DIR%" cmd /k call "%MVN_CMD%" spring-boot:run
 
 echo [Action] Preparing frontend...
-if not exist "%FRONTEND_DIR%\node_modules" (
+if not exist "%FRONTEND_DIR%\node_modules\.bin\vite.cmd" (
     pushd "%FRONTEND_DIR%"
-    call "%NPM_CMD%" install
+    call "%NPM_CMD%" ci
     if errorlevel 1 (
         popd
         echo [Error] npm install failed.

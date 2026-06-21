@@ -16,8 +16,14 @@ public class Timetable {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @Version
+    private Long version;
+
+    @Column(nullable = false)
     private Long schoolId;
+    @Column(nullable = false)
     private Integer academicYear;
+    @Column(nullable = false)
     private Integer semester;
 
     @Enumerated(EnumType.STRING)

@@ -18,6 +18,7 @@ interface Change {
   changeType: string;
   reason: string;
   createdAt: string;
+  status: 'ACTIVE' | 'CANCELLED';
 }
 
 interface ParsedChangeTarget {
@@ -87,25 +88,23 @@ const App: React.FC = () => {
   const [swapMode, setSwapMode] = useState(false);
   const [selectedForSwap, setSelectedForSwap] = useState<Slot | null>(null);
   const [adminAuthHeader, setAdminAuthHeader] = useState<string | null>(null);
+  const [csrfToken, setCsrfToken] = useState<string | null>(null);
 
   const getAdminHeaders = (contentType?: string): HeadersInit => ({
     ...(contentType ? { 'Content-Type': contentType } : {}),
     ...(adminAuthHeader ? { Authorization: adminAuthHeader } : {}),
+    ...(csrfToken ? { 'X-XSRF-TOKEN': csrfToken } : {}),
   });
 
   const fetchTimetable = async () => {
     try {
       const url = role === 'TEACHER'
-        ? `/api/v1/timetables/1/all`
+        ? `/api/v1/timetables/1/teacher-view?teacherName=${encodeURIComponent(teacherName.trim())}`
         : `/api/v1/timetables/1/view?grade=${grade}&classNumber=${classNum}`;
 
       const response = await fetch(url);
       if (response.ok) {
-        let data: Slot[] = await response.json();
-        if (role === 'TEACHER') {
-          const searchName = teacherName.trim();
-          data = searchName ? data.filter((slot) => slot.teacherName.trim() === searchName) : [];
-        }
+        const data: Slot[] = await response.json();
         setSlots(data);
       }
     } catch (error) {
@@ -125,18 +124,20 @@ const App: React.FC = () => {
   };
 
   useEffect(() => {
+    fetch('/api/v1/auth/csrf')
+      .then((response) => (response.ok ? response.json() as Promise<{ token: string }> : Promise.resolve(null)))
+      .then((data) => setCsrfToken(data?.token ?? null))
+      .catch(console.error);
+  }, []);
+
+  useEffect(() => {
     const url = role === 'TEACHER'
-      ? `/api/v1/timetables/1/all`
+      ? `/api/v1/timetables/1/teacher-view?teacherName=${encodeURIComponent(teacherName.trim())}`
       : `/api/v1/timetables/1/view?grade=${grade}&classNumber=${classNum}`;
 
     fetch(url)
       .then((response) => (response.ok ? response.json() as Promise<Slot[]> : Promise.resolve([])))
       .then((data) => {
-        if (role === 'TEACHER') {
-          const searchName = teacherName.trim();
-          setSlots(searchName ? data.filter((slot) => slot.teacherName.trim() === searchName) : []);
-          return;
-        }
         setSlots(data);
       })
       .catch(console.error);
@@ -152,7 +153,10 @@ const App: React.FC = () => {
   const recentHistory = useMemo(() => history.slice(-4).reverse(), [history]);
 
   const changedTargets = useMemo(
-    () => history.map((item) => parseChangeTarget(item.reason)).filter((target): target is ParsedChangeTarget => target !== null),
+    () => history
+      .filter((item) => item.status === 'ACTIVE')
+      .map((item) => parseChangeTarget(item.reason))
+      .filter((target): target is ParsedChangeTarget => target !== null),
     [history],
   );
 
@@ -192,6 +196,7 @@ const App: React.FC = () => {
   const handleAdminLogout = () => {
     setAdminAuthHeader(null);
     setRole('STUDENT');
+    setHistory([]);
     setSwapMode(false);
     setSelectedForSwap(null);
     setIsEditing(false);
@@ -223,11 +228,18 @@ const App: React.FC = () => {
   };
 
   const deleteSlot = async () => {
-    await fetch('/api/v1/timetables/1/slots', {
-      method: 'POST',
-      headers: getAdminHeaders('application/json'),
-      body: JSON.stringify({ dayOfWeek: currentSlot.dayOfWeek, period: currentSlot.period, subjectName: '', teacherName: '', grade, classNumber: classNum }),
+    if (!currentSlot.id) {
+      setIsEditing(false);
+      return;
+    }
+    const response = await fetch(`/api/v1/timetables/1/slots/${currentSlot.id}`, {
+      method: 'DELETE',
+      headers: getAdminHeaders(),
     });
+    if (!response.ok) {
+      alert('수업을 비우지 못했습니다.');
+      return;
+    }
     setIsEditing(false);
     await fetchTimetable();
     await fetchHistory();

@@ -4,7 +4,10 @@ import com.comsigan.timetable.domain.*;
 import com.comsigan.timetable.repository.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.http.HttpStatus;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -38,13 +41,28 @@ public class TimetableService {
         };
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.SERIALIZABLE)
     public TimetableSlot addSlot(Long timetableId, TimetableSlot slot) {
-        Timetable timetable = timetableRepository.findById(timetableId)
-                .orElseThrow(() -> new RuntimeException("Timetable not found"));
+        return addSlotInternal(timetableId, slot);
+    }
+
+    @Transactional(isolation = Isolation.SERIALIZABLE)
+    public void importSlots(Long timetableId, List<TimetableSlot> slots) {
+        if (slots.isEmpty()) {
+            throw new IllegalArgumentException("가져올 시간표 행이 없습니다.");
+        }
+        for (TimetableSlot slot : slots) {
+            addSlotInternal(timetableId, slot);
+        }
+    }
+
+    private TimetableSlot addSlotInternal(Long timetableId, TimetableSlot slot) {
+        validateSlot(slot);
+        Timetable timetable = getTimetableOrThrow(timetableId);
+        requireEditable(timetable);
         
         // Conflict validation: A teacher cannot be in two places at the same time
-        List<TimetableSlot> allSlots = timetableSlotRepository.findByTimetableId(timetableId);
+        List<TimetableSlot> allSlots = timetableSlotRepository.findActiveByTimetableId(timetableId);
         Optional<TimetableSlot> conflict = allSlots.stream()
                 .filter(s -> s.getDayOfWeek().equals(slot.getDayOfWeek()) &&
                                s.getPeriod().equals(slot.getPeriod()) &&
@@ -102,6 +120,7 @@ public class TimetableService {
 
         slot.setTimetable(timetable);
         slot.setId(null);
+        slot.setIsCancelled(false);
         TimetableSlot savedSlot = timetableSlotRepository.save(slot);
 
         timetableChangeRepository.save(TimetableChange.builder()
@@ -124,10 +143,15 @@ public class TimetableService {
         return savedSlot;
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.SERIALIZABLE)
     public void publishTimetable(Long timetableId) {
-        Timetable timetable = timetableRepository.findById(timetableId)
-                .orElseThrow(() -> new RuntimeException("Timetable not found"));
+        Timetable timetable = getTimetableOrThrow(timetableId);
+        if (timetable.getStatus() == Timetable.TimetableStatus.ARCHIVED) {
+            throw new IllegalArgumentException("보관된 시간표는 게시할 수 없습니다.");
+        }
+        if (timetable.getStatus() == Timetable.TimetableStatus.PUBLISHED) {
+            return;
+        }
         
         // Archive existing published timetable for the same school/semester
         timetableRepository.findBySchoolIdAndAcademicYearAndSemesterAndStatus(
@@ -142,16 +166,22 @@ public class TimetableService {
         timetableRepository.save(timetable);
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.SERIALIZABLE)
     public TimetableChange swapSlots(Long timetableId, Long slotAId, Long slotBId) {
         if (slotAId.equals(slotBId)) {
             throw new IllegalArgumentException("서로 다른 수업만 교체할 수 있습니다.");
         }
 
-        TimetableSlot slotA = timetableSlotRepository.findById(slotAId).orElseThrow();
-        TimetableSlot slotB = timetableSlotRepository.findById(slotBId).orElseThrow();
+        TimetableSlot slotA = timetableSlotRepository.findById(slotAId)
+                .orElseThrow(() -> notFound("Timetable slot not found"));
+        TimetableSlot slotB = timetableSlotRepository.findById(slotBId)
+                .orElseThrow(() -> notFound("Timetable slot not found"));
         validateSlotBelongsToTimetable(timetableId, slotA);
         validateSlotBelongsToTimetable(timetableId, slotB);
+        requireEditable(getTimetableOrThrow(timetableId));
+        if (Boolean.TRUE.equals(slotA.getIsCancelled()) || Boolean.TRUE.equals(slotB.getIsCancelled())) {
+            throw new IllegalArgumentException("취소된 수업은 교체할 수 없습니다.");
+        }
         validateTeacherAvailableForSwap(timetableId, slotA, slotB);
 
         // Swap data
@@ -200,7 +230,8 @@ public class TimetableService {
     @Transactional
     public void rollbackChange(Long changeId) {
         TimetableChange change = timetableChangeRepository.findById(changeId)
-                .orElseThrow(() -> new RuntimeException("Change record not found"));
+                .orElseThrow(() -> notFound("Change record not found"));
+        requireEditable(change.getTimetable());
 
         if (change.getStatus() == TimetableChange.ChangeStatus.CANCELLED) {
             return;
@@ -220,12 +251,19 @@ public class TimetableService {
             return;
         }
 
+        if (change.getChangeType() == TimetableChange.ChangeType.CANCEL) {
+            rollbackCancel(change);
+            change.setStatus(TimetableChange.ChangeStatus.CANCELLED);
+            timetableChangeRepository.save(change);
+            return;
+        }
+
         if (change.getChangeType() != TimetableChange.ChangeType.MODIFY || change.getSlotId() == null) {
             throw new IllegalArgumentException("이 변경 유형은 아직 롤백할 수 없습니다.");
         }
 
         TimetableSlot slot = timetableSlotRepository.findById(change.getSlotId())
-                .orElseThrow(() -> new RuntimeException("Timetable slot not found"));
+                .orElseThrow(() -> notFound("Timetable slot not found"));
 
         ensureSlotMatchesChangeCurrentState(slot, change.getNewSubjectName(), change.getNewTeacherName(), change.getNewTeacherId());
 
@@ -244,9 +282,9 @@ public class TimetableService {
         }
 
         TimetableSlot slotA = timetableSlotRepository.findById(change.getSlotId())
-                .orElseThrow(() -> new RuntimeException("Timetable slot not found"));
+                .orElseThrow(() -> notFound("Timetable slot not found"));
         TimetableSlot slotB = timetableSlotRepository.findById(change.getRelatedSlotId())
-                .orElseThrow(() -> new RuntimeException("Timetable slot not found"));
+                .orElseThrow(() -> notFound("Timetable slot not found"));
 
         ensureSlotMatchesChangeCurrentState(slotA, change.getNewSubjectName(), change.getNewTeacherName(), change.getNewTeacherId());
         ensureSlotMatchesChangeCurrentState(slotB, change.getOriginalSubjectName(), change.getOriginalTeacherName(), change.getOriginalTeacherId());
@@ -268,10 +306,34 @@ public class TimetableService {
         }
 
         TimetableSlot slot = timetableSlotRepository.findById(change.getSlotId())
-                .orElseThrow(() -> new RuntimeException("Timetable slot not found"));
+                .orElseThrow(() -> notFound("Timetable slot not found"));
 
         ensureSlotMatchesChangeCurrentState(slot, change.getNewSubjectName(), change.getNewTeacherName(), change.getNewTeacherId());
         timetableSlotRepository.delete(slot);
+    }
+
+    private void rollbackCancel(TimetableChange change) {
+        if (change.getSlotId() == null) {
+            throw new IllegalArgumentException("취소 이력 정보가 부족해 롤백할 수 없습니다.");
+        }
+
+        TimetableSlot slot = timetableSlotRepository.findById(change.getSlotId())
+                .orElseThrow(() -> notFound("Timetable slot not found"));
+        if (!Boolean.TRUE.equals(slot.getIsCancelled())) {
+            throw new IllegalArgumentException("이미 복원된 수업입니다.");
+        }
+        ensureSlotMatchesChangeCurrentState(slot, change.getOriginalSubjectName(), change.getOriginalTeacherName(), change.getOriginalTeacherId());
+        boolean replacementExists = timetableSlotRepository.findActiveByTimetableId(slot.getTimetable().getId()).stream()
+                .anyMatch(active -> !active.getId().equals(slot.getId())
+                        && active.getGrade().equals(slot.getGrade())
+                        && active.getClassNumber().equals(slot.getClassNumber())
+                        && active.getDayOfWeek().equals(slot.getDayOfWeek())
+                        && active.getPeriod().equals(slot.getPeriod()));
+        if (replacementExists) {
+            throw new IllegalArgumentException("같은 시간에 새 수업이 있어 취소를 되돌릴 수 없습니다.");
+        }
+        slot.setIsCancelled(false);
+        timetableSlotRepository.save(slot);
     }
 
     private void ensureSlotMatchesChangeCurrentState(TimetableSlot slot, String subjectName, String teacherName, Long teacherId) {
@@ -289,7 +351,7 @@ public class TimetableService {
     }
 
     private void validateTeacherAvailableForSwap(Long timetableId, TimetableSlot slotA, TimetableSlot slotB) {
-        List<TimetableSlot> allSlots = timetableSlotRepository.findByTimetableId(timetableId);
+        List<TimetableSlot> allSlots = timetableSlotRepository.findActiveByTimetableId(timetableId);
         ensureNoTeacherConflictAfterSwap(allSlots, slotA, slotB, slotB.getTeacherId(), slotB.getTeacherName());
         ensureNoTeacherConflictAfterSwap(allSlots, slotB, slotA, slotA.getTeacherId(), slotA.getTeacherName());
     }
@@ -330,15 +392,93 @@ public class TimetableService {
         return existingTeacherName.trim().equals(incomingTeacherName.trim());
     }
 
-    public List<TimetableSlot> getTimetable(Long timetableId, Integer grade, Integer classNumber) {
-        return timetableSlotRepository.findByTimetableIdAndGradeAndClassNumber(timetableId, grade, classNumber);
+    @Transactional
+    public void cancelSlot(Long timetableId, Long slotId) {
+        Timetable timetable = getTimetableOrThrow(timetableId);
+        requireEditable(timetable);
+        TimetableSlot slot = timetableSlotRepository.findById(slotId)
+                .orElseThrow(() -> notFound("Timetable slot not found"));
+        validateSlotBelongsToTimetable(timetableId, slot);
+        if (Boolean.TRUE.equals(slot.getIsCancelled())) {
+            return;
+        }
+
+        slot.setIsCancelled(true);
+        timetableSlotRepository.save(slot);
+        timetableChangeRepository.save(TimetableChange.builder()
+                .timetable(timetable)
+                .slotId(slot.getId())
+                .grade(slot.getGrade())
+                .classNumber(slot.getClassNumber())
+                .dayOfWeek(slot.getDayOfWeek())
+                .period(slot.getPeriod())
+                .changeType(TimetableChange.ChangeType.CANCEL)
+                .originalTeacherId(slot.getTeacherId())
+                .originalTeacherName(slot.getTeacherName())
+                .originalSubjectName(slot.getSubjectName())
+                .reason(String.format("[%d-%d %s %d교시] 수업 취소: %s(%s)",
+                        slot.getGrade(), slot.getClassNumber(), getDayName(slot.getDayOfWeek()), slot.getPeriod(),
+                        slot.getSubjectName(), slot.getTeacherName()))
+                .createdAt(LocalDateTime.now())
+                .status(TimetableChange.ChangeStatus.ACTIVE)
+                .build());
+    }
+
+    public List<TimetableSlot> getPublishedTimetable(Long timetableId, Integer grade, Integer classNumber) {
+        requirePublished(timetableId);
+        return timetableSlotRepository.findActiveByTimetableIdAndGradeAndClassNumber(timetableId, grade, classNumber);
+    }
+
+    public List<TimetableSlot> getPublishedTeacherTimetable(Long timetableId, String teacherName) {
+        if (teacherName == null || teacherName.isBlank()) {
+            throw new IllegalArgumentException("교사명을 입력하세요.");
+        }
+        requirePublished(timetableId);
+        return timetableSlotRepository.findActiveByTimetableIdAndTeacherName(timetableId, teacherName.trim());
     }
 
     public List<TimetableSlot> getAllSlots(Long timetableId) {
-        return timetableSlotRepository.findByTimetableId(timetableId);
+        getTimetableOrThrow(timetableId);
+        return timetableSlotRepository.findActiveByTimetableId(timetableId);
     }
 
     public List<TimetableChange> getChangeHistory(Long timetableId) {
-        return timetableChangeRepository.findByTimetableId(timetableId);
+        getTimetableOrThrow(timetableId);
+        return timetableChangeRepository.findByTimetableIdOrderByCreatedAtDescIdDesc(timetableId);
+    }
+
+    private void validateSlot(TimetableSlot slot) {
+        if (slot == null || slot.getGrade() == null || slot.getGrade() < 1 || slot.getGrade() > 12
+                || slot.getClassNumber() == null || slot.getClassNumber() < 1 || slot.getClassNumber() > 100
+                || slot.getDayOfWeek() == null || slot.getDayOfWeek() < 1 || slot.getDayOfWeek() > 5
+                || slot.getPeriod() == null || slot.getPeriod() < 1 || slot.getPeriod() > 12
+                || slot.getTeacherName() == null || slot.getTeacherName().isBlank() || slot.getTeacherName().length() > 100
+                || slot.getSubjectName() == null || slot.getSubjectName().isBlank() || slot.getSubjectName().length() > 100) {
+            throw new IllegalArgumentException("학년·반·요일·교시·교사·과목을 올바르게 입력하세요.");
+        }
+        slot.setTeacherName(slot.getTeacherName().trim());
+        slot.setSubjectName(slot.getSubjectName().trim());
+    }
+
+    private Timetable getTimetableOrThrow(Long timetableId) {
+        return timetableRepository.findById(timetableId)
+                .orElseThrow(() -> notFound("Timetable not found"));
+    }
+
+    private void requirePublished(Long timetableId) {
+        Timetable timetable = getTimetableOrThrow(timetableId);
+        if (timetable.getStatus() != Timetable.TimetableStatus.PUBLISHED) {
+            throw notFound("Published timetable not found");
+        }
+    }
+
+    private void requireEditable(Timetable timetable) {
+        if (timetable.getStatus() == Timetable.TimetableStatus.ARCHIVED) {
+            throw new IllegalArgumentException("보관된 시간표는 수정할 수 없습니다.");
+        }
+    }
+
+    private ResponseStatusException notFound(String message) {
+        return new ResponseStatusException(HttpStatus.NOT_FOUND, message);
     }
 }

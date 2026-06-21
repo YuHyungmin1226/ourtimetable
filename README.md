@@ -22,7 +22,7 @@ ACADEMIA PRO는 현대 교육 기관을 위한 최첨단 학사 시간표 관리
 - **파일 처리**: Apache POI (Excel)
 
 ### Frontend
-- **프레임워크**: React 18
+- **프레임워크**: React 19
 - **빌드 도구**: Vite
 - **스타일링**: Vanilla CSS (프리미엄 디자인 시스템)
 - **폰트**: Inter & Pretendard
@@ -44,7 +44,7 @@ npm run dev
 ## 기술적 특징
 
 - **Spring Boot 3.2.5** - 최신 Jakarta EE 기반 안정적인 백엔드
-- **React 18** - 최신 Concurrent Mode 기능 활용
+- **React 19** - 최신 컴포넌트 기반 UI
 - **Vite 8** - 초고속 HMR(Hot Module Replacement)
 - **Apache POI** - 엑셀 파일 가져오기/내보내기
 - **H2 데이터베이스** - 임베디드 모드로 별도 DB 설치 불필요

@@ -12,6 +12,7 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.provisioning.InMemoryUserDetailsManager;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 
 import java.util.Objects;
 
@@ -21,11 +22,13 @@ public class SecurityConfig {
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         http
-                .csrf(csrf -> csrf.disable())
+                .csrf(csrf -> csrf.csrfTokenRepository(CookieCsrfTokenRepository.withHttpOnlyFalse()))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/", "/assets/**", "/favicon.svg", "/icons.svg", "/index.html").permitAll()
+                        .requestMatchers("/api/v1/auth/csrf").permitAll()
                         .requestMatchers("/api/v1/auth/admin").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/v1/timetables/*/view").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/timetables/*/teacher-view").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/timetables/**").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.POST, "/api/v1/timetables/**").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.DELETE, "/api/v1/timetables/**", "/api/v1/timetables/changes/**").hasRole("ADMIN")

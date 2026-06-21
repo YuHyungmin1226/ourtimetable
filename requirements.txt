@@ -11,7 +11,7 @@ h2-database==2.2+
 apache-poi==5.2.3
 
 # Frontend 의존성 (React)
-react==18.2.0
+react==19.2.5
 vite==8.0.10
-typescript==5.2+
-eslint==8.5+
+typescript==6.0.2
+eslint==10.2.1

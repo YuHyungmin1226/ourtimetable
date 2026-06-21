@@ -17,6 +17,9 @@ public class TimetableChange {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @Version
+    private Long version;
+
     @ManyToOne
     @JoinColumn(name = "timetable_id")
     private Timetable timetable;
